@@ -152,6 +152,13 @@ git-sync worktree list
 # Prune stale linked worktree metadata (preview first with --preview)
 git-sync worktree prune --preview
 git-sync worktree prune
+
+# Audit Git commit identities and noreply email compliance across repos
+git-sync identity check --human
+
+# Standardize commit identity across all repositories (dry-run preview first)
+git-sync identity set --all --name "your-name" --email "id+user@users.noreply.github.com" --dry-run
+git-sync identity set --all --from-config
 ```
 
 ## Development

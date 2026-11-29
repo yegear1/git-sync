@@ -557,7 +557,7 @@ _git_sync_completions() {
         cword=$COMP_CWORD
     fi
 
-    local commands="doctor status dashboard tui pull push resolve dirty unlock config install completion worktree"
+    local commands="doctor status dashboard tui pull push resolve dirty unlock config install completion worktree identity"
     local common_opts="--config --profile --root --workers --auto-tune --adaptive --timeout --retries --preflight --exclude --compact --summary --full --no-compact --changelog --submodules --no-submodules --unshallow --max-tokens --json --human --no-json --text --table --benchmark --telemetry --no-cache --remote --dry-run --no-dry-run --help -h"
 
     # Identify active subcommand (ignoring leading `git` and `sync` tokens when invoked as `git sync`)
@@ -565,7 +565,7 @@ _git_sync_completions() {
     local i=1
     while [ $i -lt $cword ]; do
         case "${words[i]}" in
-            doctor|status|dashboard|tui|pull|push|resolve|dirty|unlock|config|install|completion|worktree)
+            doctor|status|dashboard|tui|pull|push|resolve|dirty|unlock|config|install|completion|worktree|identity)
                 cmd="${words[i]}"
                 break
                 ;;
@@ -671,6 +671,18 @@ _git_sync_completions() {
             fi
             return 0
             ;;
+        identity)
+            if [ "$prev" = "identity" ]; then
+                COMPREPLY=($(compgen -W "check set" -- "$cur"))
+            elif [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "$common_opts --all --name --email --require-noreply --no-require-noreply --allow-personal-email --global --unset-local --from-config --group --preview --confirm -y --yes" -- "$cur"))
+            else
+                local repos
+                repos=$(git-sync --complete-repos 2>/dev/null)
+                COMPREPLY=($(compgen -W "$repos" -- "$cur"))
+            fi
+            return 0
+            ;;
         *)
             COMPREPLY=($(compgen -W "$common_opts" -- "$cur"))
             return 0
@@ -756,6 +768,7 @@ _git_sync() {
                 'install:Install or update global symlink in ~/.local/bin'
                 'completion:Generate shell autocompletion script (bash or zsh)'
                 'worktree:Inspect or prune linked worktree metadata and orphaned directories'
+                'identity:Audit or standardize Git commit identity (user.name / user.email)'
             )
             _describe -t commands 'git-sync command' commands
             ;;
@@ -864,6 +877,25 @@ _git_sync() {
                         '--expire[Expire worktrees older than time (default: now)]:time:' \\
                         '--group[Filter target repositories by group]:group:' \\
                         '1:action:(prune list)' \\
+                        '*:repository:->repos'
+                    ;;
+                identity)
+                    _arguments \\
+                        $common_args \\
+                        '--all[Apply to all discovered repositories]' \\
+                        '--name[Expected or target git user.name]:name:' \\
+                        '--email[Expected or target git user.email]:email:' \\
+                        '--require-noreply[Require noreply email addresses]' \\
+                        '--no-require-noreply[Allow personal/corporate email addresses]' \\
+                        '--allow-personal-email[Alias for --no-require-noreply]' \\
+                        '--global[Update global ~/.gitconfig identity]' \\
+                        '--unset-local[Remove local .git/config identity overrides]' \\
+                        '--from-config[Use identity settings from active config/profile]' \\
+                        '--group[Filter target repositories by group]:group:' \\
+                        '--preview[Preview bulk identity changes without mutating]' \\
+                        '--confirm[Prompt for interactive confirmation]' \\
+                        '(-y --yes)'{-y,--yes}'[Skip confirmation prompts]' \\
+                        '1:action:(check set)' \\
                         '*:repository:->repos'
                     ;;
             esac

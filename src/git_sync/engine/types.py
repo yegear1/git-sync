@@ -197,6 +197,68 @@ class ResolveResult(TypedDict, total=False):
     diagnostic: dict[str, Any] | None
 
 
+class GitIdentityScopeDict(TypedDict, total=False):
+    name: str | None
+    email: str | None
+    name_origin: str | None
+    email_origin: str | None
+    is_noreply: bool
+    personal_email_detected: bool
+    configured: bool
+
+
+class RepoIdentityRecord(TypedDict, total=False):
+    repo: str
+    rel_path: str
+    name: str | None
+    email: str | None
+    name_origin: str | None
+    email_origin: str | None
+    local_name: str | None
+    local_email: str | None
+    has_local_override: bool
+    is_noreply: bool
+    personal_email_detected: bool
+    status: str
+    mismatch_fields: list[str]
+    ok: bool
+    is_worktree: bool
+    remediation: str | None
+
+
+class IdentityAuditReport(TypedDict, total=False):
+    root: str
+    total: int
+    matched: int
+    mismatched: int
+    unset: int
+    personal_email: int
+    configured: int
+    local_overrides: int
+    global_identity: GitIdentityScopeDict
+    expected: dict[str, str | None]
+    require_noreply: bool
+    ok: bool
+    items: list[RepoIdentityRecord]
+    warnings: list[str]
+    suggestions: list[str]
+
+
+class IdentityMutationResult(TypedDict, total=False):
+    scope: str
+    target: str
+    repo: str | None
+    repo_rel: str | None
+    action: str
+    success: bool
+    dry_run: bool
+    changed: bool
+    before: dict[str, str | None]
+    after: dict[str, str | None]
+    message: str
+    error: str | None
+
+
 class DoctorSanityReport(TypedDict, total=False):
     ok: bool
     ssh_agent: dict[str, Any]
@@ -213,6 +275,7 @@ class DoctorSanityReport(TypedDict, total=False):
     multi_remote_matrix: dict[str, Any]
     worktree_health: dict[str, Any]
     locked_repos: list[dict[str, Any]]
+    identity: IdentityAuditReport | dict[str, Any]
     warnings: list[str]
     errors: list[str]
     suggestions: list[str]
@@ -276,12 +339,16 @@ __all__ = [
     "CompactPushResult",
     "DiffStatSummaryDict",
     "DoctorSanityReport",
+    "GitIdentityScopeDict",
     "GitLfsStatusDict",
     "GithubCliStatusDict",
+    "IdentityAuditReport",
+    "IdentityMutationResult",
     "LfsInfoDict",
     "PreflightPushCheckResult",
     "PullResult",
     "PushResult",
+    "RepoIdentityRecord",
     "RepoStatusRecord",
     "ResolveResult",
     "SparseCheckoutInfoDict",

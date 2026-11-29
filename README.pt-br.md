@@ -152,6 +152,13 @@ git-sync worktree list
 # Limpar metadados obsoletos de worktrees vinculadas (use --preview antes)
 git-sync worktree prune --preview
 git-sync worktree prune
+
+# Auditar identidades de commit Git e conformidade de e-mail noreply nos repositórios
+git-sync identity check --human
+
+# Padronizar identidade de commit em todos os repositórios (simule antes com --dry-run)
+git-sync identity set --all --name "seu-nome" --email "id+user@users.noreply.github.com" --dry-run
+git-sync identity set --all --from-config
 ```
 
 ## Desenvolvimento

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from git_sync.engine import (
     DEFAULT_COMPACT_DIFF_TOKENS,
     DEFAULT_TIMEOUT,
     DoctorSanityReport,
+    IdentityAuditReport,
     PullResult,
     PushResult,
     RepoStatusRecord,
@@ -25,6 +26,20 @@ from git_sync.engine import (
 )
 from git_sync.telemetry import TelemetryBenchmark
 from git_sync.ui.style import format_diff_stat
+
+
+def compact_identity_report(report: IdentityAuditReport | dict[str, Any]) -> IdentityAuditReport:
+    """Keep aggregate identity audit metrics and anomalous or overridden repository entries only."""
+    compact: dict[str, Any] = dict(report)
+    # INVARIANT: Filter a presentation copy so aggregate totals and source report remain intact.
+    if "items" in report:
+        compact["items"] = [
+            entry
+            for entry in report.get("items", [])
+            if entry.get("status") in ("MISMATCH", "UNSET", "PERSONAL_EMAIL")
+            or bool(entry.get("has_local_override"))
+        ]
+    return cast(IdentityAuditReport, compact)
 
 
 def compact_doctor_report(sanity: DoctorSanityReport) -> DoctorSanityReport:
@@ -43,6 +58,8 @@ def compact_doctor_report(sanity: DoctorSanityReport) -> DoctorSanityReport:
             **health,
             "items": [entry for entry in health.get("items", []) if entry.get("is_healthy") is False],
         }
+    if "identity" in sanity and isinstance(sanity["identity"], dict):
+        compact["identity"] = compact_identity_report(sanity["identity"])
     return compact
 
 
@@ -348,6 +365,36 @@ def print_doctor_report(
         print("-" * 70)
         for repo_slug in lfs_repos:
             print(f"  • {repo_slug}")
+
+    id_audit = sanity.get("identity")
+    if isinstance(id_audit, dict):
+        print("\n🪪 GIT COMMIT IDENTITY AUDIT:")
+        print("-" * 70)
+        g_id = id_audit.get("global_identity") or {}
+        if g_id.get("configured"):
+            privacy_badge = "✅ noreply" if g_id.get("is_noreply") else "⚠️  personal email"
+            print(f"  Global identity:    {g_id.get('name')} <{g_id.get('email')}> ({privacy_badge})")
+        else:
+            print("  Global identity:    ⚠️  Not fully configured")
+        total_id = int(id_audit.get("total", 0))
+        if total_id > 0:
+            matched_cnt = int(id_audit.get("matched", 0)) + int(id_audit.get("configured", 0))
+            mismatched_cnt = int(id_audit.get("mismatched", 0))
+            unset_cnt = int(id_audit.get("unset", 0))
+            personal_cnt = int(id_audit.get("personal_email", 0))
+            overrides_cnt = int(id_audit.get("local_overrides", 0))
+            print(
+                f"  Repositories:       {total_id} total | {matched_cnt} compliant | "
+                f"{mismatched_cnt} mismatch | {personal_cnt} personal | {unset_cnt} unset | "
+                f"{overrides_cnt} local override(s)"
+            )
+            for item in id_audit.get("items", []):
+                st = item.get("status", "")
+                if st in ("MISMATCH", "UNSET", "PERSONAL_EMAIL"):
+                    icon = "⚠️ " if st == "PERSONAL_EMAIL" else "❌"
+                    eff = f"{item.get('name') or '<unset>'} <{item.get('email') or '<unset>'}>"
+                    ovr = " [local override]" if item.get("has_local_override") else ""
+                    print(f"    {icon} {item.get('rel_path', item.get('repo')):<32} [{st}] {eff}{ovr}")
 
     if sanity.get("warnings"):
         print("\n⚠️  WARNINGS:")
@@ -1236,8 +1283,113 @@ def print_worktree_list_report(entries: list[dict[str, Any]], root: str) -> None
     print()
 
 
+def print_identity_check_report(report: IdentityAuditReport | dict[str, Any]) -> None:
+    """Render human-readable Git commit identity audit table and privacy diagnostics."""
+    print("\n" + "=" * 95)
+    print("🪪 GIT COMMIT IDENTITY AUDIT")
+    print("=" * 95)
+
+    g_id = report.get("global_identity") or {}
+    g_name = g_id.get("name") or "<unset>"
+    g_email = g_id.get("email") or "<unset>"
+    if g_id.get("configured"):
+        g_badge = "✅ noreply" if g_id.get("is_noreply") else "⚠️  personal email"
+        print(f"  Global identity:   {g_name} <{g_email}> ({g_badge})")
+    else:
+        print(f"  Global identity:   ⚠️  Incomplete ({g_name} <{g_email}>)")
+    if g_id.get("email_origin"):
+        print(f"  Global origin:     {g_id['email_origin']}")
+
+    expected = report.get("expected") or {}
+    req_noreply = bool(report.get("require_noreply", True))
+    exp_parts: list[str] = []
+    if expected.get("name"):
+        exp_parts.append(f"name={expected['name']}")
+    if expected.get("email"):
+        exp_parts.append(f"email={expected['email']}")
+    exp_parts.append(f"require_noreply={req_noreply}")
+    print(f"  Policy:            {', '.join(exp_parts)}")
+
+    items = report.get("items") or []
+    if items:
+        print(f"\n{'STATUS':<16} {'REPOSITORY':<32} {'USER.NAME':<18} {'USER.EMAIL':<36} {'SCOPE'}")
+        print("-" * 115)
+        status_labels = {
+            "MATCH": "✅ MATCH",
+            "CONFIGURED": "✅ OK",
+            "MISMATCH": "❌ MISMATCH",
+            "PERSONAL_EMAIL": "⚠️ PERSONAL",
+            "UNSET": "❌ UNSET",
+        }
+        for item in items:
+            raw_st = str(item.get("status", "UNKNOWN"))
+            st_lbl = status_labels.get(raw_st, raw_st)
+            rel_p = str(item.get("rel_path") or item.get("repo") or "")
+            if len(rel_p) > 30:
+                rel_p = rel_p[:27] + "..."
+            u_name = str(item.get("name") or "<unset>")
+            if len(u_name) > 16:
+                u_name = u_name[:13] + "..."
+            u_email = str(item.get("email") or "<unset>")
+            if len(u_email) > 34:
+                u_email = u_email[:31] + "..."
+            scope_parts: list[str] = ["local" if item.get("has_local_override") else "global"]
+            if item.get("is_worktree"):
+                scope_parts.append("worktree")
+            scope_str = ",".join(scope_parts)
+            print(f"{st_lbl:<16} {rel_p:<32} {u_name:<18} {u_email:<36} {scope_str}")
+        print("-" * 115)
+
+    if report.get("warnings"):
+        print("\n⚠️  WARNINGS:")
+        for w in report["warnings"]:
+            print(f"  • {w}")
+
+    if report.get("suggestions"):
+        print("\n💡 REMEDIATION RECOMMENDATIONS:")
+        for s in report["suggestions"]:
+            print(f"  • {s}")
+
+    total = int(report.get("total", 0))
+    compliant = int(report.get("matched", 0)) + int(report.get("configured", 0))
+    mismatched = int(report.get("mismatched", 0))
+    personal = int(report.get("personal_email", 0))
+    unset = int(report.get("unset", 0))
+    overrides = int(report.get("local_overrides", 0))
+    print(
+        f"\nTotal: {total} repos | Compliant: {compliant} | Mismatch: {mismatched} | "
+        f"Personal email: {personal} | Unset: {unset} | Local overrides: {overrides}\n"
+    )
+
+
+def print_identity_set_report(report: dict[str, Any]) -> None:
+    """Render human-readable Git commit identity update summary."""
+    dry_run = bool(report.get("dry_run", False))
+    mode_tag = "[DRY-RUN] " if dry_run else ""
+    print("\n" + "=" * 85)
+    print(f"🪪 {mode_tag}GIT COMMIT IDENTITY UPDATE")
+    print("=" * 85)
+
+    g_res = report.get("global_result")
+    if isinstance(g_res, dict):
+        icon = "ℹ️" if dry_run else ("✅" if g_res.get("success") else "❌")
+        print(f"  {icon} [global] {g_res.get('message', '')}")
+
+    for res in report.get("results", []):
+        icon = "ℹ️" if dry_run else ("✅" if res.get("success") else "❌")
+        print(f"  {icon} [{res.get('repo_rel') or res.get('target')}] {res.get('message', '')}")
+
+    print("=" * 85)
+    print(
+        f"Total repos: {report.get('total', 0)} | Changed: {report.get('changed', 0)} | "
+        f"Errors: {report.get('errors', 0)}\n"
+    )
+
+
 __all__ = [
     "build_status_summary",
+    "compact_doctor_report",
+    "compact_identity_report",
     "compact_pull_item",
     "compact_push_item",
     "compact_resolve_item",
@@ -1247,6 +1399,8 @@ __all__ = [
     "print_benchmark_report",
     "print_dirty_report",
     "print_doctor_report",
+    "print_identity_check_report",
+    "print_identity_set_report",
     "print_ssh_audit_report",
     "print_status_compact",
     "print_status_table",

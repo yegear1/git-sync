@@ -15,6 +15,7 @@ from git_sync.core import (
     DEFAULT_ROOT,
     DEFAULT_TIMEOUT,
     DEFAULT_WORKERS,
+    is_noreply_email,
     resolve_default_root,
 )
 
@@ -67,6 +68,11 @@ DEFAULT_CONFIG_TEMPLATE: dict[str, Any] = {
         "compact": True,
         "no_fetch": False,
         "changelog": False,
+    },
+    "identity": {
+        "name": None,
+        "email": None,
+        "require_noreply": True,
     },
     "profiles": {
         "work": {
@@ -190,6 +196,9 @@ class GitSyncConfig:
     pull_remote: str | None = None
     push_remote: str | None = None
     max_tokens: int | None = None
+    identity_name: str | None = None
+    identity_email: str | None = None
+    identity_require_noreply: bool = True
     active_profile: str | None = None
     config_path: str | None = None
     available_profiles: list[str] = field(default_factory=list)
@@ -254,6 +263,11 @@ class GitSyncConfig:
             "confirm": self.confirm,
             "remote": self.remote,
             "max_tokens": self.max_tokens,
+            "identity": {
+                "name": self.identity_name,
+                "email": self.identity_email,
+                "require_noreply": self.identity_require_noreply,
+            },
             "active_profile": self.active_profile,
             "config_path": self.config_path,
             "available_profiles": list(self.available_profiles),
@@ -365,10 +379,13 @@ def resolve_config(
         if k not in ("profiles", "default_profile"):
             combined[k] = v.copy() if isinstance(v, dict) else v
 
+    prof_identity_override: dict[str, Any] | None = None
     if target_profile and profiles_raw:
         prof_overrides = profiles_raw[target_profile]
         if not isinstance(prof_overrides, dict):
             raise ValueError(f"Profile '{target_profile}' definition must be a JSON object")
+        if isinstance(prof_overrides.get("identity"), dict):
+            prof_identity_override = prof_overrides["identity"]
         combined = deep_merge(combined, prof_overrides)
         profile_source_tag = f"profile:{target_profile}"
         if profile_source_tag not in effective_sources:
@@ -545,6 +562,35 @@ def resolve_config(
     except (TypeError, ValueError):
         max_tokens = None
 
+    # Parse identity section & profile noreply policy
+    identity_raw = combined.get("identity")
+    if identity_raw is not None and not isinstance(identity_raw, dict):
+        raise ValueError(f"'identity' must be a dictionary, got {type(identity_raw).__name__}")
+    identity_cfg: dict[str, Any] = identity_raw if isinstance(identity_raw, dict) else {}
+
+    id_name_raw = identity_cfg.get("name", combined.get("identity_name", None))
+    identity_name = str(id_name_raw).strip() if id_name_raw is not None and str(id_name_raw).strip() else None
+    id_email_raw = identity_cfg.get("email", combined.get("identity_email", None))
+    identity_email = str(id_email_raw).strip() if id_email_raw is not None and str(id_email_raw).strip() else None
+
+    if (
+        prof_identity_override is not None
+        and prof_identity_override.get("email") is not None
+        and str(prof_identity_override.get("email")).strip()
+        and not is_noreply_email(str(prof_identity_override.get("email")).strip())
+        and ("require_noreply" not in prof_identity_override or prof_identity_override.get("require_noreply") is None)
+    ):
+        # INVARIANT: A profile explicitly specifying a personal/corporate email defaults require_noreply to False unless overridden.
+        identity_require_noreply = False
+    elif "require_noreply" in identity_cfg and identity_cfg["require_noreply"] is not None:
+        identity_require_noreply = bool(identity_cfg["require_noreply"])
+    elif "identity_require_noreply" in combined and combined["identity_require_noreply"] is not None:
+        identity_require_noreply = bool(combined["identity_require_noreply"])
+    elif identity_email is not None and not is_noreply_email(identity_email):
+        identity_require_noreply = False
+    else:
+        identity_require_noreply = True
+
     return GitSyncConfig(
         root=root,
         workers=workers,
@@ -595,6 +641,9 @@ def resolve_config(
         pull_remote=pull_remote,
         push_remote=push_remote,
         max_tokens=max_tokens,
+        identity_name=identity_name,
+        identity_email=identity_email,
+        identity_require_noreply=identity_require_noreply,
         active_profile=target_profile,
         config_path=config_path,
         available_profiles=available_profiles,
@@ -735,6 +784,14 @@ def load_config(
         env_overrides["protected_branches"] = [
             b.strip() for b in os.environ["GIT_SYNC_PUSH_PROTECTED_BRANCHES"].split(",") if b.strip()
         ]
+    if "GIT_SYNC_IDENTITY_NAME" in os.environ and os.environ["GIT_SYNC_IDENTITY_NAME"].strip():
+        env_overrides.setdefault("identity", {})["name"] = os.environ["GIT_SYNC_IDENTITY_NAME"].strip()
+    if "GIT_SYNC_IDENTITY_EMAIL" in os.environ and os.environ["GIT_SYNC_IDENTITY_EMAIL"].strip():
+        env_overrides.setdefault("identity", {})["email"] = os.environ["GIT_SYNC_IDENTITY_EMAIL"].strip()
+    if "GIT_SYNC_IDENTITY_REQUIRE_NOREPLY" in os.environ and os.environ["GIT_SYNC_IDENTITY_REQUIRE_NOREPLY"].strip():
+        env_overrides.setdefault("identity", {})["require_noreply"] = (
+            os.environ["GIT_SYNC_IDENTITY_REQUIRE_NOREPLY"].strip().lower() in ("1", "true", "yes")
+        )
 
     if env_overrides:
         accumulated = deep_merge(accumulated, env_overrides)

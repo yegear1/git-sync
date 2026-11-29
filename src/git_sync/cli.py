@@ -30,6 +30,8 @@ from git_sync.engine import (
     PushResult,
     RepoStatusRecord,
     ResolveResult,
+    apply_identities,
+    audit_identities,
     audit_ssh_multiplexing,
     check_credentials_sanity,
     discover_repos,
@@ -38,9 +40,12 @@ from git_sync.engine import (
     find_push_pending_repos,
     get_divergence_details,
     get_divergence_diff,
+    get_global_identity,
     get_worktree_info,
     inspect_repo,
+    inspect_repo_identity,
     is_branch_protected,
+    is_noreply_email,
     match_repo,
     prune_repo_worktrees,
     pull_repo,
@@ -62,6 +67,8 @@ from git_sync.ui import (
     InteractiveDashboard,
     ProgressIndicator,
     build_status_summary,
+    compact_doctor_report,
+    compact_identity_report,
     compact_pull_item,
     compact_push_item,
     compact_resolve_item,
@@ -73,6 +80,8 @@ from git_sync.ui import (
     print_benchmark_report,
     print_dirty_report,
     print_doctor_report,
+    print_identity_check_report,
+    print_identity_set_report,
     print_ssh_audit_report,
     print_status_compact,
     print_status_table,
@@ -84,7 +93,6 @@ from git_sync.ui import (
     render_pull_item,
     render_push_item,
 )
-from git_sync.ui.formatters import compact_doctor_report
 
 
 def _match_requested_repos(
@@ -161,7 +169,7 @@ def _filter_by_group(
 _print_ssh_audit_output = print_ssh_audit_report
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
+def cmd_doctor(args: argparse.Namespace, config: GitSyncConfig | None = None) -> int:
     """
     Perform proactive credential health diagnostics and network reachability check.
     # INVARIANT: Probing enforces GIT_TERMINAL_PROMPT=0 and never blocks in headless/agent environments.
@@ -170,6 +178,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     group = getattr(args, "group", None)
     timeout = args.timeout
     ssh_flag = getattr(args, "ssh", False)
+    cfg = config or getattr(args, "_config", None)
 
     if not args.json:
         print(f"\n🩺 Running credential and connectivity diagnostics in {root}...")
@@ -181,6 +190,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         timeout=timeout,
         test_remotes=True,
         workers=workers,
+        expected_name=getattr(cfg, "identity_name", None) if cfg else None,
+        expected_email=getattr(cfg, "identity_email", None) if cfg else None,
+        require_noreply=getattr(cfg, "identity_require_noreply", True) if cfg else True,
     )
 
     ssh_audit = None
@@ -1713,6 +1725,264 @@ def cmd_worktree_list(args: argparse.Namespace) -> int:
     return 1 if missing else 0
 
 
+def cmd_identity(args: argparse.Namespace, config: GitSyncConfig) -> int:
+    """Audit or standardize Git commit identity (`user.name` / `user.email`) across workspace repositories."""
+    action = getattr(args, "identity_action", None)
+    if action == "set":
+        return cmd_identity_set(args, config)
+    return cmd_identity_check(args, config)
+
+
+def cmd_identity_check(args: argparse.Namespace, config: GitSyncConfig) -> int:
+    """Audit global and per-repository Git commit identities and noreply privacy compliance."""
+    root = args.root
+    all_repos = discover_repos(root, exclude=args.exclude)
+    filtered = _filter_by_group(
+        all_repos,
+        root,
+        group=getattr(args, "group", None),
+        groups=getattr(args, "groups", None),
+    )
+
+    requested_repos: list[str] = list(getattr(args, "repos", None) or [])
+    missing: list[RepoNotFoundResult] = []
+    if requested_repos:
+        target_repos, missing = _filter_requested_subset(requested_repos, filtered, root, args.json)
+    else:
+        target_repos = filtered
+
+    cli_name = getattr(args, "identity_name", None)
+    cli_email = getattr(args, "identity_email", None)
+    cli_req_noreply = getattr(args, "require_noreply", None)
+
+    expected_name = cli_name if cli_name is not None else config.identity_name
+    expected_email = cli_email if cli_email is not None else config.identity_email
+    if cli_req_noreply is not None:
+        require_noreply = bool(cli_req_noreply)
+    elif cli_email is not None and cli_email.strip() and not is_noreply_email(cli_email):
+        # Explicit non-noreply CLI --email implies expecting that address unless --require-noreply is passed.
+        require_noreply = False
+    else:
+        require_noreply = config.identity_require_noreply
+
+    report = audit_identities(
+        root_dir=root,
+        repos=target_repos,
+        expected_name=expected_name,
+        expected_email=expected_email,
+        require_noreply=require_noreply,
+        workers=args.workers,
+        timeout=args.timeout,
+    )
+
+    if missing:
+        report["not_found"] = missing  # type: ignore[typeddict-unknown-key]
+        report["ok"] = False
+
+    if args.json:
+        payload = compact_identity_report(report) if getattr(args, "compact", False) else report
+        print(json.dumps(payload, indent=2))
+    elif not (requested_repos and not target_repos):
+        print_identity_check_report(report)
+
+    return 0 if report.get("ok") and not missing else 1
+
+
+def cmd_identity_set(args: argparse.Namespace, config: GitSyncConfig) -> int:
+    """Standardize global and/or per-repository Git commit identities with dry-run, preview, and confirm guards."""
+    root = args.root
+    apply_global = bool(getattr(args, "apply_global", False))
+    identity_all = bool(getattr(args, "identity_all", False))
+    requested_repos: list[str] = list(getattr(args, "repos", None) or [])
+    unset_local = bool(getattr(args, "unset_local", False))
+    from_config = bool(getattr(args, "from_config", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    preview_mode = bool(getattr(args, "preview", False))
+    confirm_mode = bool(getattr(args, "confirm", False))
+
+    if not apply_global and not identity_all and not requested_repos:
+        err_msg = "Specify repository name(s), --all, or --global"
+        if args.json:
+            print(json.dumps({"ok": False, "error": err_msg}, indent=2))
+        else:
+            print(f"❌ {err_msg}")
+        return 1
+
+    name = getattr(args, "identity_name", None)
+    email = getattr(args, "identity_email", None)
+    if from_config:
+        if name is None:
+            name = config.identity_name
+        if email is None:
+            email = config.identity_email
+
+    if unset_local and not (identity_all or requested_repos) and name is None and email is None:
+        err_msg = "--unset-local requires repository name(s) or --all"
+        if args.json:
+            print(json.dumps({"ok": False, "error": err_msg}, indent=2))
+        else:
+            print(f"❌ {err_msg}")
+        return 1
+
+    if not unset_local and name is None and email is None:
+        err_msg = (
+            "No identity.name or identity.email configured for --from-config"
+            if from_config
+            else "Specify at least one of --name, --email, --unset-local, or --from-config"
+        )
+        if args.json:
+            print(json.dumps({"ok": False, "error": err_msg}, indent=2))
+        else:
+            print(f"❌ {err_msg}")
+        return 1
+
+    targets: list[str] = []
+    missing: list[RepoNotFoundResult] = []
+    if identity_all or requested_repos:
+        all_repos = discover_repos(root, exclude=args.exclude)
+        filtered = _filter_by_group(
+            all_repos,
+            root,
+            group=getattr(args, "group", None),
+            groups=getattr(args, "groups", None),
+        )
+        if identity_all:
+            targets = filtered
+        else:
+            targets, missing = _match_requested_repos(requested_repos, filtered, root, args.json)
+
+    if (preview_mode or confirm_mode) and (apply_global or targets or missing):
+        preview_items: list[BulkActionItem] = []
+        if apply_global:
+            curr_global = get_global_identity(timeout=args.timeout)
+            g_warnings: list[str] = []
+            if email and not is_noreply_email(email):
+                g_warnings.append(f"Non-noreply email: {email}")
+            preview_items.append(
+                BulkActionItem(
+                    repo="global",
+                    repo_rel="global (~/.gitconfig)",
+                    action="SET GLOBAL IDENTITY",
+                    warnings=g_warnings,
+                    details={
+                        "before": {"name": curr_global.get("name"), "email": curr_global.get("email")},
+                        "after": {"name": name or curr_global.get("name"), "email": email or curr_global.get("email")},
+                    },
+                )
+            )
+        for r in targets:
+            rec = inspect_repo_identity(r, timeout=args.timeout, root_dir=root)
+            r_warnings: list[str] = []
+            if unset_local and rec.get("has_local_override"):
+                r_warnings.append("Removes local .git/config identity override")
+            if email and not is_noreply_email(email):
+                r_warnings.append(f"Non-noreply email: {email}")
+            act = "UNSET LOCAL IDENTITY" if unset_local else "SET LOCAL IDENTITY"
+            preview_items.append(
+                BulkActionItem(
+                    repo=r,
+                    repo_rel=rec["rel_path"],
+                    action=act,
+                    warnings=r_warnings,
+                    details=dict(rec),
+                )
+            )
+
+        if preview_mode:
+            if args.json:
+                print(json.dumps({"preview": True, "action": "identity_set", "total": len(preview_items), "items": [*[i.to_dict() for i in preview_items], *missing]}, indent=2))
+            else:
+                print(format_bulk_action_preview(preview_items, title="BULK IDENTITY UPDATE PREVIEW"))
+            return 1 if missing else 0
+
+        if confirm_mode:
+            if args.json:
+                print(json.dumps({"error": "Interactive confirmation cannot be prompted in JSON mode. Pass --yes to confirm.", "preview": [*[i.to_dict() for i in preview_items], *missing]}, indent=2))
+                return 1
+            if not preview_items:
+                return 1 if missing else 0
+            confirmed = prompt_bulk_confirmation(
+                preview_items,
+                title="BULK IDENTITY UPDATE PREVIEW",
+                prompt_text=f"Confirm identity update for {len(preview_items)} target(s)? [y/N]: ",
+            )
+            if not confirmed:
+                return 1 if missing else 0
+
+    res = apply_identities(
+        root_dir=root,
+        repos=targets,
+        name=name,
+        email=email,
+        apply_global=apply_global,
+        unset_local=unset_local,
+        dry_run=dry_run,
+        workers=args.workers,
+        timeout=args.timeout,
+    )
+    if missing:
+        res["not_found"] = missing
+        res["ok"] = False
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print_identity_set_report(res)
+
+    return 0 if res.get("ok") and not missing else 1
+
+
+_IDENTITY_VALUE_FLAGS = frozenset({
+    "--config",
+    "--profile",
+    "--root",
+    "--workers",
+    "--timeout",
+    "--retries",
+    "--max-tokens",
+    "--remote",
+    "--group",
+    "--name",
+    "--email",
+})
+
+
+def _normalize_identity_argv(argv: list[str]) -> list[str]:
+    """Default `git-sync identity [repos/flags]` to `git-sync identity check ...` when no action is named."""
+    i = 0
+    cmd_idx: int | None = None
+    while i < len(argv):
+        tok = argv[i]
+        if tok in _IDENTITY_VALUE_FLAGS and i + 1 < len(argv):
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        cmd_idx = i
+        break
+
+    if cmd_idx is None or argv[cmd_idx] != "identity":
+        return argv
+
+    j = cmd_idx + 1
+    while j < len(argv):
+        tok = argv[j]
+        if tok in ("-h", "--help"):
+            return argv
+        if tok in _IDENTITY_VALUE_FLAGS and j + 1 < len(argv):
+            j += 2
+            continue
+        if tok.startswith("-"):
+            j += 1
+            continue
+        if tok in ("check", "set"):
+            return argv
+        return [*argv[: cmd_idx + 1], "check", *argv[cmd_idx + 1 :]]
+
+    return [*argv[: cmd_idx + 1], "check", *argv[cmd_idx + 1 :]]
+
+
 _HUMAN_OUTPUT_FLAGS = frozenset({"--human", "--no-json", "--text", "--table", "--dashboard", "--tui", "-i"})
 
 
@@ -1740,6 +2010,7 @@ def main(argv: list[str] | None = None) -> int:
     """Main CLI entrypoint with support for workspace profiles and custom configurations."""
     if argv is None:
         argv = sys.argv[1:]
+    argv = _normalize_identity_argv(list(argv))
 
     # Fast hook for shell completion dynamic repo lookup
     if "--complete-repos" in argv:
@@ -1939,6 +2210,30 @@ def main(argv: list[str] | None = None) -> int:
     p_wt_list.add_argument("repos", nargs="*", help="Repository name(s) or patterns to list")
     p_wt_list.add_argument("--group", default=None, help="Filter target repositories by group")
 
+    # identity
+    p_identity = subparsers.add_parser("identity", parents=[common], help="Audit or standardize Git commit identity (user.name / user.email)")
+    id_sub = p_identity.add_subparsers(dest="identity_action")
+
+    # identity check
+    p_id_check = id_sub.add_parser("check", parents=[common], help="Audit global and repository Git commit identities")
+    p_id_check.add_argument("repos", nargs="*", help="Optional repository name(s) or patterns to inspect")
+    p_id_check.add_argument("--name", dest="identity_name", default=None, help="Expected git user.name")
+    p_id_check.add_argument("--email", dest="identity_email", default=None, help="Expected git user.email")
+    p_id_check.add_argument("--require-noreply", dest="require_noreply", action="store_true", default=None, help="Require noreply email addresses (default)")
+    p_id_check.add_argument("--no-require-noreply", "--allow-personal-email", dest="require_noreply", action="store_false", default=None, help="Allow non-noreply (personal/corporate) email addresses")
+    p_id_check.add_argument("--group", default=None, help="Filter target repositories by group")
+
+    # identity set
+    p_id_set = id_sub.add_parser("set", parents=[common], help="Standardize global or local repository Git commit identities")
+    p_id_set.add_argument("repos", nargs="*", help="Repository name(s) or patterns to update")
+    p_id_set.add_argument("--all", dest="identity_all", action="store_true", default=False, help="Apply to all discovered repositories")
+    p_id_set.add_argument("--name", dest="identity_name", default=None, help="Set git user.name")
+    p_id_set.add_argument("--email", dest="identity_email", default=None, help="Set git user.email")
+    p_id_set.add_argument("--global", dest="apply_global", action="store_true", default=False, help="Update global ~/.gitconfig identity")
+    p_id_set.add_argument("--unset-local", dest="unset_local", action="store_true", default=False, help="Remove local .git/config user.name/user.email overrides")
+    p_id_set.add_argument("--from-config", dest="from_config", action="store_true", default=False, help="Use identity.name and identity.email from active config/profile")
+    p_id_set.add_argument("--group", default=None, help="Filter target repositories by group")
+
     args = parser.parse_args(argv)
     args._config = config
 
@@ -2123,7 +2418,7 @@ def main(argv: list[str] | None = None) -> int:
         args.unshallow = unshallow_flag if unshallow_flag is not None else config.unshallow
 
     if args.command == "doctor":
-        return cmd_doctor(args)
+        return cmd_doctor(args, config)
     elif args.command == "status":
         return cmd_status(args)
     elif args.command == "pull":
@@ -2144,6 +2439,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_unlock(args)
     elif args.command == "worktree":
         return cmd_worktree(args)
+    elif args.command == "identity":
+        return cmd_identity(args, config)
     else:
         parser.print_help()
         return 1

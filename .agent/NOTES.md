@@ -28,6 +28,7 @@
 | `git-sync install` | `--target-dir <dir>`, `--force`, `--uninstall`, `--json`/`--human` | JSON (default) / Progress logs | Safe idempotent global deployment of launcher symlink to `~/.local/bin/git-sync` |
 | `git-sync completion` | `[bash\|zsh]`, `--install`, `--target-dir <dir>`, `--json`/`--human` | Script / JSON | Generate or install shell autocompletion definitions with dynamic repo lookup |
 | `git-sync worktree` | `prune`/`list`, `[repos...]`, `--all`, `--expire <time>`, `--group <dir>`, `--dry-run`, `--json`/`--human` | JSON (default) / Table / Progress logs | Inspect linked worktree topology, clean missing worktree metadata/orphaned admin dirs, and warn on dirty linked worktrees |
+| `git-sync identity` | `[check\|set]`, `[repos...]`, `--all`, `--name <n>`, `--email <e>`, `--require-noreply`/`--no-require-noreply`/`--allow-personal-email`, `--global`, `--unset-local`, `--from-config`, `--group <dir>`, `--dry-run`, `--preview`, `--confirm`, `-y`/`--yes`, `--compact`/`--full`, `--json`/`--human` | Compact JSON (default) / Table / Mutation summary | Audit global and per-repo `user.name`/`user.email`, flag non-noreply personal emails, and standardize commit identities |
 
 Global options (usable before or after subcommands):
 `-v`, `--version`, `--config <path>`, `--profile <name>`, `--root <dir>`, `--workers <n|auto>`, `--auto-tune` / `--adaptive`, `--timeout <sec>`, `--retries <n>`, `--preflight`, `--exclude <patterns...>`, `--compact`, `--summary`, `--full`, `--no-compact`, `--changelog`, `--submodules` / `--no-submodules`, `--unshallow`, `--max-tokens <n>`, `--benchmark`, `--telemetry`, `--no-cache`, `--remote <name>`, `--dry-run`, `--no-dry-run`, `--json`, `--human`, `--no-json`, `--table`, `--text`.
@@ -240,7 +241,7 @@ Configuration layers:
 2. XDG Base Directory specification (`$XDG_CONFIG_HOME/git-sync/config.json` or `~/.config/git-sync/config.json`)
 3. User home directory (`~/.git-sync.json`)
 4. Workspace directory (`./.git-sync.json` or custom `--config <path>` / `GIT_SYNC_CONFIG`)
-5. Environment variables (`GIT_SYNC_PROFILE`, `GIT_SYNC_ROOT`, `GIT_SYNC_WORKERS`, `GIT_SYNC_TIMEOUT`, `GIT_SYNC_AUTO_TUNE`, `GIT_SYNC_REMOTE`, `GIT_SYNC_RETRIES`, `GIT_SYNC_PREFLIGHT`, `GIT_SYNC_BENCHMARK`, `GIT_SYNC_JSON`, `GIT_SYNC_HUMAN`, `GIT_SYNC_COMPACT`, `GIT_SYNC_FULL`)
+5. Environment variables (`GIT_SYNC_PROFILE`, `GIT_SYNC_ROOT`, `GIT_SYNC_WORKERS`, `GIT_SYNC_TIMEOUT`, `GIT_SYNC_AUTO_TUNE`, `GIT_SYNC_REMOTE`, `GIT_SYNC_RETRIES`, `GIT_SYNC_PREFLIGHT`, `GIT_SYNC_BENCHMARK`, `GIT_SYNC_JSON`, `GIT_SYNC_HUMAN`, `GIT_SYNC_COMPACT`, `GIT_SYNC_FULL`, `GIT_SYNC_IDENTITY_NAME`, `GIT_SYNC_IDENTITY_EMAIL`, `GIT_SYNC_IDENTITY_REQUIRE_NOREPLY`)
 6. Workspace profile (`--profile <name>` or `default_profile`)
 7. Explicit CLI arguments (`CLI`)
 
@@ -271,6 +272,11 @@ Configuration layers:
   "status": {
     "no_fetch": false,
     "pending": false
+  },
+  "identity": {
+    "name": "yegear1",
+    "email": "105177734+yegear1@users.noreply.github.com",
+    "require_noreply": true
   },
   "default_profile": "work",
   "profiles": {
@@ -386,6 +392,7 @@ Configuration layers:
 - **Shallow Submodule Deepening & Unshallow Fetch Recovery:** Truncated shallow submodule clones (`.git/shallow`) lack full commit history. Executing `git fetch --unshallow` on a complete repository throws fatal error 128 (`fatal: --unshallow on a complete repository does not make sense`). Shallow states must be inspected directly via on-disk inode checks (`get_repo_git_dir(path) / "shallow"`), bypassing subprocess overhead, and safely deepened via `unshallow_submodule` or `git-sync pull --submodules --unshallow` before submodule checkout.
 - **Bulk Action Preview & Interactive Confirmation:** Batch mutations (`pull --all`, `push --all`, `worktree prune`) with `--confirm` or `--preview` inspect affected repositories without altering state, building structured `BulkActionItem` records. The preview formats safety indicators (dirty trees requiring autostash, protected branch targets, ahead/behind commits, submodule drift) and requires affirmative user confirmation (`y`, `yes`, `s`, `sim`) or `-y`/`--yes` before executing mutations. In non-interactive `--json` mode without `--yes`, `--confirm` safely errors with code 1 rather than hanging on headless stdin.
 - **Credential Helper Chain Reset, Socket Expiry & Keychain Triage:** Git allows resetting inherited `credential.helper` entries using an empty string `""` in `.gitconfig`. `inspect_credential_helpers` evaluates effective helper chains after resets, probes `git-credential-cache` UNIX domain sockets for daemon liveness and TTL expiry (`--timeout`), audits `~/.git-credentials` for POSIX `0o600` file permissions and placeholder/expired tokens without leaking secret values, and detects headless `libsecret` sessions missing `DBUS_SESSION_BUS_ADDRESS`.
+- **Commit Identity Audit & Noreply Privacy Guard:** `git-sync identity` and `git-sync doctor` inspect global (`--global`) and per-repository effective vs `--local` `user.name`/`user.email` via `git config --show-origin --get`. By default `require_noreply=True` flags non-noreply (personal) emails (`PERSONAL_EMAIL`), while profiles explicitly configuring a non-noreply email without setting `require_noreply` default `require_noreply=False`. `apply_identities` serializes mutations per shared git common dir so linked worktrees never race `.git/config.lock`.
 
 ---
 

@@ -791,10 +791,13 @@ def check_credentials_sanity(
     test_remotes: bool = True,
     max_remotes_to_test: int = 15,
     workers: int | str = DEFAULT_WORKERS,
+    expected_name: str | None = None,
+    expected_email: str | None = None,
+    require_noreply: bool = True,
 ) -> DoctorSanityReport:
     """
     Perform a proactive sanity check of Git credentials, SSH agent, key files,
-    multi-remote reachability matrix, and worktree health across repositories in root_dir.
+    multi-remote reachability matrix, worktree health, and commit identity across repositories in root_dir.
     # INVARIANT: Uses GIT_TERMINAL_PROMPT=0 to guarantee probing never hangs.
     # INVARIANT: Groups and tests unique remotes to avoid redundant network probes.
     """
@@ -1073,6 +1076,25 @@ def check_credentials_sanity(
             "Install Git LFS to manage large tracked objects: 'sudo apt install git-lfs && git lfs install'"
         )
 
+    # 9. Git Commit Identity & Noreply Privacy Audit
+    from git_sync.engine.identity import audit_identities
+    identity_audit = audit_identities(
+        root_dir=root_dir,
+        repos=target_repos,
+        group=group,
+        expected_name=expected_name,
+        expected_email=expected_email,
+        require_noreply=require_noreply,
+        workers=workers,
+        timeout=timeout,
+    )
+    for id_warn in identity_audit.get("warnings", []):
+        if id_warn not in warnings:
+            warnings.append(id_warn)
+    for id_sug in identity_audit.get("suggestions", []):
+        if id_sug not in suggestions:
+            suggestions.append(id_sug)
+
     overall_ok = len(errors) == 0
 
     return {
@@ -1095,6 +1117,7 @@ def check_credentials_sanity(
         "multi_remote_matrix": multi_remote_matrix,
         "worktree_health": worktree_health,
         "locked_repos": locked_repos,
+        "identity": identity_audit,
         "warnings": warnings,
         "errors": errors,
         "suggestions": suggestions,
