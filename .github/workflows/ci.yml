@@ -76,7 +76,7 @@ jobs:
 
       - name: Install build and packaging auditors
         run: |
-          python -m pip install --upgrade pip build twine
+          python -m pip install --upgrade pip build setuptools twine
 
       - name: Build distribution packages and execute hygiene audit
         run: |
