@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+### Added
+- Git commit identity audit and bulk standardization (`git-sync identity check|set`) with noreply privacy guard, `git-sync doctor` integration, `identity` configuration defaults, and `GIT_SYNC_IDENTITY_*` environment overrides.
+- Multi-provider AI agent skill directory discovery across Claude, Codex, Agents, OpenCode, Cursor, Gemini, and T3 profiles in the global installer.
+
+### Changed
+- Standardized agent governance contracts, lifecycle hook templates, and maintainer noreply contact metadata across documentation and packaging files.
+
+### Fixed
+- CI type-checking and packaging test dependencies (`mypy` and `setuptools`) in GitHub Actions and hermetic test environment isolation (`HOME`, `XDG_CONFIG_HOME`, `AF_UNIX` socket path length).
+
 ## [0.1.0] - 2026-11-11
 
 ### Added
