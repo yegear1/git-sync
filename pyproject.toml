@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 authors = [
-    {name = "yegear1", email = "yegear1@users.noreply.github.com"}
+    {name = "yegear1", email = "105177734+yegear1@users.noreply.github.com"}
 ]
 classifiers = [
     "Programming Language :: Python :: 3",

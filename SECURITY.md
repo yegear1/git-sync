@@ -19,7 +19,7 @@ Instead, please report the vulnerability through one of the following channels:
 1. **GitHub Private Vulnerability Reporting:**
    Use the "Report a vulnerability" button on the [Security Advisory page](https://github.com/yegear1/git-sync/security/advisories).
 2. **Direct Contact:**
-   Contact the maintainers via GitHub or email at `yegear1@users.noreply.github.com`.
+   Contact the maintainers via GitHub or email at `105177734+yegear1@users.noreply.github.com`.
 
 ### What to Include
 
