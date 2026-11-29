@@ -21,7 +21,11 @@ chmod +x "$LAUNCHER"
 
 # Delegate to python3 CLI installer
 if command -v python3 >/dev/null 2>&1; then
-    PYTHONPATH="$REPO_ROOT/src" python3 "$LAUNCHER" install "$@"
+    if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
+        PYTHONPATH="$REPO_ROOT/src" python3 "$LAUNCHER" install --target-dir "$1" "${@:2}"
+    else
+        PYTHONPATH="$REPO_ROOT/src" python3 "$LAUNCHER" install "$@"
+    fi
     exit $?
 fi
 
