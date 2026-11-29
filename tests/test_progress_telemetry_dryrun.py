@@ -29,6 +29,34 @@ from git_sync.core import (
 )
 
 
+def _setup_isolated_temp_root(case: unittest.TestCase) -> Path:
+    """Create a hermetic temp workspace and isolate HOME/XDG/GIT_SYNC_* from host config."""
+    temp_dir = tempfile.TemporaryDirectory()
+    case.addCleanup(temp_dir.cleanup)
+    env_dir = tempfile.TemporaryDirectory()
+    case.addCleanup(env_dir.cleanup)
+    env_base = Path(env_dir.name)
+    isolated_home = env_base / "home"
+    isolated_xdg = env_base / "xdg"
+    isolated_home.mkdir(parents=True, exist_ok=True)
+    isolated_xdg.mkdir(parents=True, exist_ok=True)
+    env_overrides = {
+        "HOME": str(isolated_home),
+        "XDG_CONFIG_HOME": str(isolated_xdg),
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    for key in list(os.environ.keys()):
+        if key.startswith("GIT_SYNC_"):
+            env_overrides[key] = ""
+    env_patch = patch.dict(os.environ, env_overrides, clear=False)
+    env_patch.start()
+    case.addCleanup(env_patch.stop)
+    return Path(temp_dir.name)
+
+
 class TestProgressIndicator(unittest.TestCase):
     """Test safe terminal progress indicators and non-blocking spinner mechanics."""
 
@@ -184,11 +212,7 @@ class TestDryRunOperations(unittest.TestCase):
     """Test dry-run simulation mode across pull and resolve operations."""
 
     def setUp(self):
-        self.test_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.test_dir.name)
-
-    def tearDown(self):
-        self.test_dir.cleanup()
+        self.root = _setup_isolated_temp_root(self)
 
     def _init_repo(self, path: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)
@@ -330,11 +354,7 @@ class TestCliDryRunIntegration(unittest.TestCase):
     """Test CLI commands in dry-run mode."""
 
     def setUp(self):
-        self.test_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.test_dir.name)
-
-    def tearDown(self):
-        self.test_dir.cleanup()
+        self.root = _setup_isolated_temp_root(self)
 
     def _init_repo(self, path: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)
@@ -510,11 +530,7 @@ class TestCliBulkActionPreviewAndInteractiveConfirmation(unittest.TestCase):
     """Integration tests for CLI --preview and --confirm flags."""
 
     def setUp(self):
-        self.test_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.test_dir.name)
-
-    def tearDown(self):
-        self.test_dir.cleanup()
+        self.root = _setup_isolated_temp_root(self)
 
     def _init_repo(self, path: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)

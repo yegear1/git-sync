@@ -328,7 +328,7 @@ class TestInstallerAndCompletion(unittest.TestCase):
         for p in expected_parents:
             p.mkdir(parents=True, exist_ok=True)
 
-        with mock.patch("git_sync.installer.Path.home", return_value=fake_home):
+        with patch("git_sync.installer.Path.home", return_value=fake_home):
             discovered = get_default_skill_dirs()
 
         for p in expected_parents:

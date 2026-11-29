@@ -1291,24 +1291,28 @@ class TestCredentialHelperTriageAndExpiryDiagnostics(unittest.TestCase):
         sock_path.unlink()
 
         # 2. Active UNIX domain socket within TTL -> ACTIVE & HEALTHY
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            srv.bind(str(sock_path))
-            srv.listen(1)
-            res_act = inspect_credential_helpers(
-                helpers=[f"cache --timeout=900 --socket={sock_path}"],
-                env={},
-                platform="linux",
-                home_dir=self.home,
-            )
-            h_act = res_act["helpers"][0]
-            self.assertEqual(h_act["socket_status"], "ACTIVE")
-            self.assertEqual(h_act["status"], "HEALTHY")
-            self.assertTrue(h_act["ok"])
-        finally:
-            srv.close()
-            if sock_path.exists():
-                sock_path.unlink()
+        # Use a short temp directory to avoid exceeding AF_UNIX sun_path (~108 bytes).
+        short_base = "/tmp" if Path("/tmp").is_dir() else None
+        with tempfile.TemporaryDirectory(dir=short_base, prefix="gs_sock_") as short_dir:
+            active_sock_path = Path(short_dir) / "socket"
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                srv.bind(str(active_sock_path))
+                srv.listen(1)
+                res_act = inspect_credential_helpers(
+                    helpers=[f"cache --timeout=900 --socket={active_sock_path}"],
+                    env={},
+                    platform="linux",
+                    home_dir=self.home,
+                )
+                h_act = res_act["helpers"][0]
+                self.assertEqual(h_act["socket_status"], "ACTIVE")
+                self.assertEqual(h_act["status"], "HEALTHY")
+                self.assertTrue(h_act["ok"])
+            finally:
+                srv.close()
+                if active_sock_path.exists():
+                    active_sock_path.unlink()
 
     def test_inspect_credential_helpers_store_permissions_and_expiry(self):
         cred_file = self.home / ".git-credentials"

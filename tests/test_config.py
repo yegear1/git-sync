@@ -34,14 +34,38 @@ from git_sync.core import (
 )
 
 
+def _setup_isolated_temp_root(case: unittest.TestCase) -> Path:
+    """Create a hermetic temp workspace and isolate HOME/XDG/GIT_SYNC_* from host config."""
+    temp_dir = tempfile.TemporaryDirectory()
+    case.addCleanup(temp_dir.cleanup)
+    env_dir = tempfile.TemporaryDirectory()
+    case.addCleanup(env_dir.cleanup)
+    env_base = Path(env_dir.name)
+    isolated_home = env_base / "home"
+    isolated_xdg = env_base / "xdg"
+    isolated_home.mkdir(parents=True, exist_ok=True)
+    isolated_xdg.mkdir(parents=True, exist_ok=True)
+    env_overrides = {
+        "HOME": str(isolated_home),
+        "XDG_CONFIG_HOME": str(isolated_xdg),
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    for key in list(os.environ.keys()):
+        if key.startswith("GIT_SYNC_"):
+            env_overrides[key] = ""
+    env_patch = patch.dict(os.environ, env_overrides, clear=False)
+    env_patch.start()
+    case.addCleanup(env_patch.stop)
+    return Path(temp_dir.name)
+
+
 class TestGitSyncConfig(unittest.TestCase):
 
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.root_path = Path(self.temp_dir.name)
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
+        self.root_path = _setup_isolated_temp_root(self)
 
     def test_find_config_file_explicit_custom_path(self):
         cfg_file = self.root_path / "custom-sync.json"
@@ -244,11 +268,7 @@ class TestGitSyncConfig(unittest.TestCase):
 class TestExclusionsAndDiscovery(unittest.TestCase):
 
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name)
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
+        self.root = _setup_isolated_temp_root(self)
 
     def _init_repo(self, path: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)
@@ -278,11 +298,7 @@ class TestExclusionsAndDiscovery(unittest.TestCase):
 class TestCliConfigurationPrecedence(unittest.TestCase):
 
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name)
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
+        self.root = _setup_isolated_temp_root(self)
 
     def _init_repo(self, path: Path) -> Path:
         path.mkdir(parents=True, exist_ok=True)
@@ -520,11 +536,7 @@ class TestCliConfigurationPrecedence(unittest.TestCase):
 class TestHierarchicalConfigMergingAndInteractiveBootstrap(unittest.TestCase):
 
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp_dir.name)
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
+        self.root = _setup_isolated_temp_root(self)
 
     def test_deep_merge_primitives_lists_and_dicts(self):
         base = {
