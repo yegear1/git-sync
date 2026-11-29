@@ -63,6 +63,7 @@ _No active task. Backlog is empty; awaiting new task definitions._
 | [00.45] | Consistent `--preview` & `--confirm` Envelope When All Requested Targets Are Unmatched (`missing` Only) | [6c3e008] | 2026-11-10 |
 | [00.46] | SSH Multiplexing Audit Human Report English String Fix (`corrupted file(s)`) | [0f66aa4] | 2026-11-10 |
 | [00.47] | README.md & README.pt-br.md Agent-First CLI Defaults and Subcommand Alignment | [360ed2e] | 2026-11-10 |
+| [00.48] | Git Commit Identity Audit & Bulk Standardization (`git-sync identity`) | [0f053e1, 00d69f2] | 2026-11-29 |
 
 ---
 
