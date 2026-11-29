@@ -306,6 +306,8 @@ class TestCliCompactVsFullIntegration(unittest.TestCase):
         # Create local clone
         self.local = self.root / "local_repo"
         run_git(str(self.root), ["clone", str(self.upstream), str(self.local)])
+        run_git(str(self.local), ["config", "user.name", "Test User"])
+        run_git(str(self.local), ["config", "user.email", "test@example.com"])
         (self.local / "init.txt").write_text("initial\n")
         run_git(str(self.local), ["add", "init.txt"])
         run_git(str(self.local), ["commit", "-m", "init"])
@@ -314,6 +316,8 @@ class TestCliCompactVsFullIntegration(unittest.TestCase):
         # Second clone to push an upstream update
         self.other = self.root / "other_clone"
         run_git(str(self.root), ["clone", str(self.upstream), str(self.other)])
+        run_git(str(self.other), ["config", "user.name", "Test User"])
+        run_git(str(self.other), ["config", "user.email", "test@example.com"])
         (self.other / "file.txt").write_text("updated content\n")
         run_git(str(self.other), ["add", "file.txt"])
         run_git(str(self.other), ["commit", "-m", "new commit from other"])
